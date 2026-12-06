@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FF MULTI-FILE PATCHER</title>
+    <!-- Thư viện JSZip -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <style>
+        body { background:#0a0a0a; color:#00e5ff; font-family:'Segoe UI', sans-serif; padding:20px; text-align:center; }
+        .box { max-width:550px; margin:auto; background:#111; border:2px solid #00e5ff; padding:20px; border-radius:10px; box-shadow: 0 0 15px #00e5ff80; }
+        input[type=text], input[type=file] { width: 100%; padding:10px; margin:5px 0; background:#222; color:#fff; border:1px solid #00e5ff; border-radius:5px; box-sizing:border-box;}
+        .btn { display:block; width:100%; background:#00e5ff; color:#000; padding:15px; margin:10px 0; border-radius:5px; cursor:pointer; font-weight:bold; border:none; text-transform:uppercase;}
+        .btn:hover { background:#fff; }
+        .file-list { text-align: left; background: #000; padding: 10px; border: 1px solid #333; margin-bottom: 10px; font-size: 12px; height: 80px; overflow-y: auto;}
+        #log { height:200px; background:#000; border:1px solid #333; padding:10px; overflow-y:auto; text-align:left; font-size:12px; color:#0f0; white-space:pre-wrap; margin-top:15px;}
+        .hidden { display: none; }
+    </style>
+</head>
+<body>
+    <div class="box">
+        <h2>🔫 FF MULTI-FILE PATCHER</h2>
+        <p style="font-size:12px; color:#aaa;">Hỗ trợ 5 file - Tự động tìm và Patch M1887</p>
+        
+        <label class="btn" for="fileInput" id="fileLabel">📁 CHỌN TỐI ĐA 5 FILE</label>
+        <input type="file" id="fileInput" multiple accept=".bin,.dat">
+        
+        <div class="file-list" id="fileList">Chưa có file nào...</div>
+
+        <label style="text-align:left; display:block; font-size:12px; margin-top:10px;">Chọn Skin M1887 đích:</label>
+        <select id="skinSelect" style="width:100%; padding:10px; margin-bottom:10px; background:#222; color:#fff; border:1px solid #00e5ff; border-radius:5px;">
+            <option value="907193502">M1887 - Sterling Conqueror (Đã Test)</option>
+            <option value="907104807">M1887 - Sandstorm Shimmer</option>
+            <option value="907102937">M1887 - Golden Glare</option>
+            <option value="907102535">M1887 - One Punch Man</option>
+        </select>
+
+        <button class="btn" id="btnPatch" style="background:#ff0055; color:#fff;">🚀 PATCH 5 FILE & TẠO ZIP</button>
+        <button class="btn hidden" id="btnDownload" style="background:#00ff00; color:#000;">📥 TẢI FILE ZIP</button>
+        
+        <div id="log">// Đợi file...</div>
+    </div>
+
+    <script>
+        let selectedFiles = [];
+        let fileBytesMap = {}; // Lưu bytes theo tên file
+        const logBox = document.getElementById('log');
+        function log(m) { logBox.innerHTML += "\n> " + m; logBox.scrollTop = logBox.scrollHeight; }
+
+        // Xử lý khi chọn file
+        document.getElementById('fileInput').addEventListener('change', async (e) => {
+            selectedFiles = Array.from(e.target.files).slice(0, 5); // Lấy tối đa 5 file
+            fileBytesMap = {};
+            document.getElementById('fileList').innerHTML = "";
+            
+            if(selectedFiles.length === 0) return;
+
+            log(`⏳ Đang đọc ${selectedFiles.length} file...`);
+            
+            for (let file of selectedFiles) {
+                const buffer = await file.arrayBuffer();
+                fileBytesMap[file.name] = new Uint8Array(buffer);
+                document.getElementById('fileList').innerHTML += `<div>📄 ${file.name} (${file.size} bytes)</div>`;
+            }
+            log(`✅ Đã tải xong ${selectedFiles.length} file vào bộ nhớ.`);
+        });
+
+        // Hàm chuyển int sang byte
+        function intToBytes(val) {
+            let b = new ArrayBuffer(4); let v = new DataView(b);
+            v.setUint32(0, parseInt(val), true); return new Uint8Array(b);
+        }
+
+        // Tìm mảng byte
+        function findPattern(data, pattern) {
+            let pos = [];
+            outer: for(let i=0; i <= data.length - pattern.length; i++) {
+                for(let j=0; j < pattern.length; j++) {
+                    if(data[i+j] !== pattern[j]) continue outer;
+                }
+                pos.push(i);
+            }
+            return pos;
+        }
+
+        // Danh sách các ID M1887 gốc tiềm năng (Để Tool tự dò)
+        // Các ID này là của súng hoặc skin cũ, tool sẽ ghi đè lên.
+        const POTENTIAL_M1887_IDS = [
+            907102937, 907104807, 907193502, 907102535, // Skin ID cũ
+            1001, 1002, 1003, 1004, 1005 // Súng cơ bản (nếu có)
+        ];
+
+        document.getElementById('btnPatch').addEventListener('click', async () => {
+            if(selectedFiles.length === 0) return log("❌ Chưa chọn file nào!");
+            
+            const targetSkinId = document.getElementById('skinSelect').value;
+            let targetSkinBytes = intToBytes(targetSkinId);
+            let patchedCount = 0;
+
+            log(`🤖 Bắt đầu quét ${selectedFiles.length} file để tìm M1887...`);
+
+            const zip = new JSZip();
+            const folderPath = "com.garena.ffvn/files/contentcache/Optional/Android/gameassetbundles/";
+
+            for (let file of selectedFiles) {
+                let newBytes = new Uint8Array(fileBytesMap[file.name]);
+                let filePatched = false;
+                
+                // Quét tìm ID của M1887
+                for (let potentialId of POTENTIAL_M1887_IDS) {
+                    let oldBytes = intToBytes(potentialId);
+                    let positions = findPattern(newBytes, oldBytes);
+                    
+                    if (positions.length > 0) {
+                        positions.forEach(pos => {
+                            for(let k=0; k<4; k++) newBytes[pos+k] = targetSkinBytes[k];
+                        });
+                        log(`✅ Tìm thấy ID ${potentialId} trong [${file.name}] -> Đã Patch!`);
+                        patchedCount++;
+                        filePatched = true;
+                    }
+                }
+
+                // Nếu file này có chứa M1887 thì mới nén vào ZIP
+                if (filePatched) {
+                    zip.file(folderPath + file.name, newBytes);
+                    log(`📦 Đã nén file Mod: ${file.name}`);
+                } else {
+                    log(`⚠️ File [${file.name}] không chứa ID M1887, bỏ qua.`);
+                }
+            }
+
+            if (patchedCount > 0) {
+                log("⏳ Đang tạo file ZIP...");
+                const content = await zip.generateAsync({type:"blob"});
+                
+                document.getElementById('btnDownload').classList.remove('hidden');
+                document.getElementById('btnDownload').onclick = function() {
+                    const url = URL.createObjectURL(content);
+                    const a = document.createElement('a'); 
+                    a.href = url; 
+                    a.download = "FF_Mod_GameAssetBundles.zip"; 
+                    a.click();
+                };
+                log("✅ HOÀN TẤT! Bấm nút Tải File Zip.");
+            } else {
+                log("❌ Không tìm thấy ID M1887 nào trong 5 file này. Hãy thử file khác.");
+            }
+        });
+    </script>
+</body>
+</html>
